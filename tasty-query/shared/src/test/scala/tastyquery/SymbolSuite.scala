@@ -309,4 +309,15 @@ class SymbolSuite extends RestrictedUnpicklingSuite {
     assert(clue(ArrayBufferClass.getDecl(termName("size0 "))).isEmpty)
     assert(!clue(ArrayBufferClass.declarations).exists(_.name == termName("size0 ")))
   }
+
+  testWithContext("java-inner-class-without-class-file", "javadefined.KotlinLikeValueClass") {
+    // The class file of KotlinLikeValueClass$StrippedInner is not part of the restricted classpath
+    val KotlinLikeValueClass = ctx.findTopLevelClass("javadefined.KotlinLikeValueClass")
+    val KotlinLikeValueModuleClass = ctx.findTopLevelModuleClass("javadefined.KotlinLikeValueClass")
+
+    assert(clue(KotlinLikeValueModuleClass.getDecl(typeName("StrippedInner"))).isEmpty)
+    assert(KotlinLikeValueModuleClass.getAllOverloadedDecls(termName("getOrNull_impl")).sizeIs == 1)
+    assert(clue(KotlinLikeValueClass.typeParams).sizeIs == 1)
+  }
+
 }
