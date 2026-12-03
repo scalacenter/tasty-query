@@ -222,14 +222,22 @@ private[reader] object ClassfileParser {
         if isMethod then readMethodParameters(attributes).map(_._1)
         else Nil
 
-      // Find the signature, or fall back to the descriptor
-      val memberSig = attributes.get(attr.Signature) match
-        case Some(stream) => stream.use(ClassfileReader.readSignature)
-        case None         => descriptor
-
       // Parse the signature into a declared type for the symbol
       val declaredType =
-        val parsedType = JavaSignatures.parseSignature(sym, isMethod, methodParamNames, memberSig, allRegisteredSymbols)
+        def parse(sig: String): TypeOrMethodic =
+          JavaSignatures.parseSignature(sym, isMethod, methodParamNames, sig, allRegisteredSymbols)
+
+        /* Use the generic signature if there is one, and fall back to the erased descriptor otherwise.
+         * Since the Signature attribute is only optional metadata, also fall back to the descriptor if the
+         * generic signature cannot be used. For example, Kotlin emits static `-impl` methods for value classes
+         * whose signatures refer to the type parameters of the class, which are not in scope (#480).
+         */
+        val parsedType = attributes.get(attr.Signature) match
+          case Some(stream) =>
+            try parse(stream.use(ClassfileReader.readSignature))
+            catch case _: ClassfileFormatException => parse(descriptor)
+          case None =>
+            parse(descriptor)
         val adaptedType =
           if isMethod && sym.name == nme.Constructor then cls.makePolyConstructorType(parsedType)
           else if isMethod && javaFlags.isVarargsIfMethod then patchForVarargs(sym, parsedType)
