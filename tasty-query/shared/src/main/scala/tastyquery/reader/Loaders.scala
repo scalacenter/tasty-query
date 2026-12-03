@@ -161,7 +161,13 @@ private[tastyquery] object Loaders {
               val structure = ClassfileReader.readStructure(inner.owner, innerData)
               val innerDecls = ClassfileParser.loadJavaClass(inner.owner, innerSimpleName, structure)
               doLoadJavaInnerClasses(rest ::: innerDecls, loadedFiles)
-            case _ =>
+            case None =>
+              /* The InnerClasses attribute can mention class files that are absent from the classpath,
+               * for example when they were stripped while shading a dependency (#480).
+               * Skip them so that the enclosing class remains usable.
+               */
+              doLoadJavaInnerClasses(rest, loadedFiles)
+            case Some(_) =>
               throw ClassfileFormatException(
                 s"Inner class $localBinaryName not found in package $pkg for owner ${inner.owner}"
               )

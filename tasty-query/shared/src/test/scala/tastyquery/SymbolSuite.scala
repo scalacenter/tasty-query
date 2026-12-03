@@ -2,6 +2,7 @@ package tastyquery
 
 import scala.concurrent.ExecutionContext.Implicits.global
 
+import tastyquery.Classpaths.*
 import tastyquery.Contexts.*
 import tastyquery.Exceptions.*
 import tastyquery.Modifiers.*
@@ -309,4 +310,83 @@ class SymbolSuite extends RestrictedUnpicklingSuite {
     assert(clue(ArrayBufferClass.getDecl(termName("size0 "))).isEmpty)
     assert(!clue(ArrayBufferClass.declarations).exists(_.name == termName("size0 ")))
   }
+
+  testWithContext("java-inner-class-without-class-file", "javadefined.KotlinLikeValueClass") {
+    // The class file of KotlinLikeValueClass$StrippedInner is not part of the restricted classpath
+    val KotlinLikeValueClass = ctx.findTopLevelClass("javadefined.KotlinLikeValueClass")
+    val KotlinLikeValueModuleClass = ctx.findTopLevelModuleClass("javadefined.KotlinLikeValueClass")
+
+    assert(clue(KotlinLikeValueModuleClass.getDecl(typeName("StrippedInner"))).isEmpty)
+    assert(KotlinLikeValueModuleClass.getAllOverloadedDecls(termName("getOrNull_impl")).sizeIs == 1)
+    assert(clue(KotlinLikeValueClass.typeParams).sizeIs == 1)
+  }
+
+  test("java-static-method-with-unresolvable-signature-falls-back-to-descriptor") {
+    // Make the generic signature of getOrNull_impl refer to the class type parameter `T`, like Kotlin does
+    val patchedClasspath = testClasspath.map { classpath =>
+      classpath.map { entry =>
+        PatchedClasspathEntry(entry, "javadefined", "KotlinLikeValueClass") { bytes =>
+          replaceUtf8Constant(bytes, "<T:Ljava/lang/Object;>(Ljava/lang/Object;)TT;", "(Ljava/lang/Object;)TT;")
+        }
+      }
+    }
+
+    for classpath <- patchedClasspath yield
+      given Context = Context.initialize(classpath)
+
+      val KotlinLikeValueModuleClass = ctx.findTopLevelModuleClass("javadefined.KotlinLikeValueClass")
+      val getOrNullImpl = KotlinLikeValueModuleClass.findNonOverloadedDecl(termName("getOrNull_impl"))
+
+      getOrNullImpl.declaredType match
+        case mt: MethodType =>
+          assert(clue(mt.paramTypes).sizeIs == 1)
+          assert(clue(mt.paramTypes.head).isFromJavaObject)
+          assert(clue(mt.resultType.requireType).isFromJavaObject)
+        case tpe =>
+          fail("expected a MethodType", clues(tpe))
+  }
+
+  /** Replaces a CONSTANT_Utf8 entry of a class file's constant pool. */
+  private def replaceUtf8Constant(bytes: IArray[Byte], oldValue: String, newValue: String): IArray[Byte] =
+    def encode(value: String): Array[Byte] =
+      val utf8 = value.getBytes("UTF-8").nn
+      Array((utf8.length >> 8).toByte, utf8.length.toByte) ++ utf8
+
+    val arr = IArray.genericWrapArray(bytes).toArray
+    val oldEncoded = encode(oldValue)
+    val index = arr.indexOfSlice(oldEncoded)
+    assert(index >= 0, s"could not find the constant $oldValue")
+    IArray.unsafeFromArray(arr.take(index) ++ encode(newValue) ++ arr.drop(index + oldEncoded.length))
+  end replaceUtf8Constant
+
+  private class PatchedClasspathEntry(base: ClasspathEntry, packageName: String, binaryName: String)(
+    patch: IArray[Byte] => IArray[Byte]
+  ) extends ClasspathEntry:
+    override def toString(): String = base.toString()
+
+    def listAllPackages(): List[PackageData] =
+      base.listAllPackages().map { pkg =>
+        if pkg.dotSeparatedName != packageName then pkg
+        else
+          new PackageData {
+            val dotSeparatedName: String = pkg.dotSeparatedName
+            override def toString(): String = pkg.toString()
+            def listAllClassDatas(): List[ClassData] = pkg.listAllClassDatas().map(patchClassData)
+            def getClassDataByBinaryName(name: String): Option[ClassData] =
+              pkg.getClassDataByBinaryName(name).map(patchClassData)
+          }
+      }
+
+    private def patchClassData(data: ClassData): ClassData =
+      if data.binaryName != binaryName then data
+      else
+        new ClassData {
+          val binaryName: String = data.binaryName
+          override def toString(): String = data.toString()
+          def hasTastyFile: Boolean = data.hasTastyFile
+          def readTastyFileBytes(): IArray[Byte] = data.readTastyFileBytes()
+          def hasClassFile: Boolean = data.hasClassFile
+          def readClassFileBytes(): IArray[Byte] = patch(data.readClassFileBytes())
+        }
+  end PatchedClasspathEntry
 }
