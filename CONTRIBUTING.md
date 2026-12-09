@@ -14,7 +14,7 @@ We also use a continuous integration (CI) system to automate some of the checkin
 - You should be familiar with the [code of conduct](https://scala-lang.org/conduct/)
 
 ## Tools Needed To Begin
-The following tools can be installed following our [Scala getting started guide](https://docs.scala-lang.org/getting-started/index.html):
+The following tools can be installed following our [Scala getting started guide](https://docs.scala-lang.org/getting-started/):
 - JVM 1.8+
 - [Node.js](https://nodejs.org/en/download/) (optional)
 - [sbt](https://www.scala-sbt.org/download.html)
