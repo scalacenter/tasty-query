@@ -1,8 +1,8 @@
 package tastyquery
 
-import scala.annotation.tailrec
+import java.util.concurrent.ConcurrentHashMap
 
-import scala.collection.mutable
+import scala.annotation.tailrec
 
 import tastyquery.Classpaths.*
 import tastyquery.Exceptions.*
@@ -72,7 +72,8 @@ object Contexts {
   final class Context private[Contexts] (classloader: Loader) {
     private given Context = this
 
-    private val sourceFiles = mutable.HashMap.empty[String, SourceFile]
+    /** Shared by all packages, whose roots can be loaded concurrently. */
+    private val sourceFiles = new ConcurrentHashMap[String, SourceFile]()
 
     private val (RootPackage @ _, EmptyPackage @ _) = PackageSymbol.createRoots()
 
@@ -83,7 +84,7 @@ object Contexts {
     private[tastyquery] def internalClasspathForTestsOnly: Classpath = classloader.classpath
 
     private[tastyquery] def getSourceFile(path: String): SourceFile =
-      sourceFiles.getOrElseUpdate(path, new SourceFile(path))
+      sourceFiles.computeIfAbsent(path, new SourceFile(_)).nn
 
     /** For a given classpath entry, return a lazy view over all the roots covered by the entry. */
     def findSymbolsByClasspathEntry(entry: ClasspathEntry): Iterable[TermOrTypeSymbol] =
