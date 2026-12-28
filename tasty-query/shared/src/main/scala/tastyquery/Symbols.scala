@@ -1860,18 +1860,17 @@ object Symbols {
       * This way, any exception occurring during loading does not pollute the
       * publicly visible state in `myDeclarations`.
       *
-      * @return
-      *   true iff at least one new declaration was added to the package during the operation
+      * Callers must read `myDeclarations` again afterwards, even if `op` had
+      * nothing to load: another thread may have loaded the same roots since
+      * the caller last looked.
       */
-    private def loadingNewRoots(op: PackageLoadingInfo => Unit)(using Context): Boolean =
+    private def loadingNewRoots(op: PackageLoadingInfo => Unit)(using Context): Unit =
       optLoadingInfo match
         case None =>
-          false
+          ()
 
         case Some(loadingInfo) =>
-          val myDeclarationsBefore = getMyDeclaractions
-
-          val myDeclarationsAfter = loadingInfo.synchronized {
+          loadingInfo.synchronized {
             if !isLoadingNewRoots.compareAndSet(false, true) then
               throw IllegalStateException(s"Cyclic loading of new roots in package $this")
 
@@ -1883,25 +1882,17 @@ object Symbols {
                 myDeclarations.updateAndGet({ prev =>
                   prev.nn ++ pendingDeclarations
                 })
-              else
-                // get without updating to test whether another thread has brought some changes
-                myDeclarations.get()
             finally
               pendingDeclarations.clear() // whether or not they were committed
               isLoadingNewRoots.set(false)
           }
-
-          /* This could be true even if `pendingDeclarations.nonEmpty`, if two
-           * threads concurrently ask to load the same root.
-           */
-          myDeclarationsAfter ne myDeclarationsBefore
     end loadingNewRoots
 
     final def getDecl(name: Name)(using Context): Option[Symbol] = name match
       case name: UnsignedName =>
         getMyDeclaractions.get(name).orElse {
-          if loadingNewRoots(_.loadOneRoot(name)) then getMyDeclaractions.get(name)
-          else None
+          loadingNewRoots(_.loadOneRoot(name))
+          getMyDeclaractions.get(name)
         }
       case _: SignedName =>
         None
