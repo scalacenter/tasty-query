@@ -50,4 +50,29 @@ class ThreadSafetySuite extends BaseUnpicklingSuite:
 
       assertEquals(results.count(_.contains(false)), 0, "rounds in which a thread did not find the class")
   }
+
+  test("same-source-file-from-several-packages") {
+    for classpath <- testClasspath yield
+      val packageNames = classpath
+        .flatMap(_.listAllPackages())
+        .filter(pkg => pkg.dotSeparatedName.nonEmpty && pkg.listAllClassDatas().exists(_.hasTastyFile))
+        .map(_.dotSeparatedName)
+        .distinct
+
+      val threadCount = 4
+      val results = concurrently(rounds = 40, threadCount)(() => Context.initialize(classpath)) { (ctx, threadIndex) =>
+        for
+          (packageName, i) <- packageNames.zipWithIndex
+          if i % threadCount == threadIndex
+          sym <- ctx.findPackage(packageName).declarations(using ctx)
+          tree <- sym.tree
+        yield tree.pos.sourceFile
+      }
+
+      val badRounds = results.count { sourceFilesByThread =>
+        val sourceFiles = sourceFilesByThread.flatten.distinct
+        sourceFiles.map(_.path).distinct.sizeIs != sourceFiles.size
+      }
+      assertEquals(badRounds, 0, "rounds with several SourceFiles for the same path")
+  }
 end ThreadSafetySuite

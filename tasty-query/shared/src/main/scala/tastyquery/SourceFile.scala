@@ -11,6 +11,8 @@ final class SourceFile private[tastyquery] (_path: String):
 
   override def toString(): String = path
 
+  /** Volatile because files of different packages, loaded concurrently, can share a source file. */
+  @volatile
   private var lineStartOffsets: Array[Int] | Null = null
 
   /** Tests whether this source file gives line/column information. */
